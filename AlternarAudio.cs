@@ -96,7 +96,12 @@ static class Audio
             if (icon.EndsWith(",-3011") || Has(name, "auricular") || Has(name, "headphone")) k = Kind.Headphones;
             else if (Has(name, "headset")) k = Kind.Headset;
             else if (icon.EndsWith(",-3017")) k = Kind.Monitor;
-            res.Add(new Dev { Id = id, Name = name, Adapter = adapter, Kind = k });
+            var dev = new Dev { Id = id, Name = name, Adapter = adapter, Kind = k };
+            // Bluetooth: el enumerador es BTHENUM (audio) o BTHHFENUM (manos libres); la dirección está en el Id del dispositivo.
+            string bus = Str(s, "a45c254e-df1c-4efd-8020-67d146a850e0", 24).ToUpperInvariant();
+            var m = System.Text.RegularExpressions.Regex.Match(Str(s, "b3f8fa53-0004-438e-9003-51a46e139bfc", 2), "&([0-9A-Fa-f]{12})_");
+            if (bus.StartsWith("BTH") && m.Success) dev.Key = "BT:" + m.Groups[1].Value.ToUpperInvariant() + ":" + bus;
+            res.Add(dev);
         }
         return res;
     }
@@ -149,9 +154,13 @@ static class Ui
     {
         using (var f = new Font("Segoe Fluent Icons", px, GraphicsUnit.Pixel))
         using (var b = new SolidBrush(c))
-        using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+        using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoClip })
             g.DrawString(s, f, b, r, sf);
     }
+    // Las salidas Bluetooth se muestran con la runa de Bluetooth en lugar del ícono de su tipo.
+    public const string BtGlyph = "";
+    public static void DrawMark(Graphics g, string glyph, bool bt, float px, Color fg, Color back, RectangleF r) { DrawGlyph(g, bt ? BtGlyph : glyph, px, fg, r); }
+    public static void DrawKind(Graphics g, Kind k, bool bt, float px, Color fg, Color back, RectangleF r) { DrawMark(g, Glyph(k), bt, px, fg, back, r); }
     public static GraphicsPath RoundRect(RectangleF r, float d)
     {
         var p = new GraphicsPath();
@@ -159,7 +168,7 @@ static class Ui
         p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90); p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
         p.CloseFigure(); return p;
     }
-    public static Icon MakeIcon(Kind kind, int size, bool tile)
+    public static Icon MakeIcon(Kind kind, int size, bool tile, bool bt = false)
     {
         using (var bmp = new Bitmap(size, size))
         {
@@ -171,9 +180,9 @@ static class Ui
                 {
                     Color a = Accent;
                     using (var p = RoundRect(new RectangleF(0.5f, 0.5f, size - 1, size - 1), size * 0.4f)) using (var b = new SolidBrush(a)) g.FillPath(b, p);
-                    DrawGlyph(g, Glyph(kind), size * 0.62f, AccentLight ? Color.Black : Color.White, r);
+                    DrawKind(g, kind, bt, size * 0.62f, AccentLight ? Color.Black : Color.White, a, r);
                 }
-                else DrawGlyph(g, Glyph(kind), size, TaskbarDark ? Color.White : Color.Black, r);
+                else DrawKind(g, kind, bt, size, TaskbarDark ? Color.White : Color.Black, Color.Transparent, r);
             }
             IntPtr h = bmp.GetHicon();
             Icon ic; using (var t = Icon.FromHandle(h)) ic = (Icon)t.Clone();
@@ -186,7 +195,7 @@ static class Ui
 class Osd : Form
 {
     readonly System.Windows.Forms.Timer t = new System.Windows.Forms.Timer { Interval = 1600 };
-    string text = ""; Kind kind;
+    string text = ""; Kind kind; bool bt;
     public Osd()
     {
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual; DoubleBuffered = true;
@@ -196,7 +205,7 @@ class Osd : Form
     protected override CreateParams CreateParams { get { var c = base.CreateParams; c.ExStyle |= 0x08000000 | 0x80 | 0x8; return c; } }
     public void Pop(Profile d)
     {
-        text = d.Name; kind = d.Shown; BackColor = Ui.Back;
+        text = d.Name; kind = d.Shown; bt = d.Bluetooth; BackColor = Ui.Back;
         float k = DeviceDpi / 96f;
         Size ts; using (var f = new Font("Segoe UI Variable Text", 10.5f)) ts = TextRenderer.MeasureText(text, f);
         Size = new Size((int)(64 * k) + ts.Width, (int)(48 * k));
@@ -207,13 +216,14 @@ class Osd : Form
     protected override void OnPaint(PaintEventArgs e)
     {
         float k = DeviceDpi / 96f; var g = e.Graphics; g.TextRenderingHint = TextRenderingHint.AntiAlias;
-        Ui.DrawGlyph(g, Ui.Glyph(kind), 20 * k, Ui.Fore, new RectangleF(14 * k, 0, 24 * k, Height));
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Ui.DrawKind(g, kind, bt, 20 * k, Ui.Fore, Ui.Back, new RectangleF(14 * k, 0, 24 * k, Height));
         using (var f = new Font("Segoe UI Variable Text", 10.5f))
             TextRenderer.DrawText(g, text, f, new Rectangle((int)(46 * k), 0, Width - (int)(46 * k), Height), Ui.Fore, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
     }
 }
 
-class Item { public string Text, Glyph; public bool On, Sep; public Action Run; }
+class Item { public string Text, Glyph; public bool On, Sep, Bt; public Action Run; }
 
 class Flyout : Form
 {
@@ -253,7 +263,8 @@ class Flyout : Form
                 var r = new RectangleF(4 * K, y + 1 * K, Width - 8 * K, h - 2 * K);
                 if (i == hover || it.On) using (var p = Ui.RoundRect(r, 8 * K)) using (var b = new SolidBrush(Ui.Hover)) g.FillPath(b, p);
                 if (it.On) using (var p = Ui.RoundRect(new RectangleF(r.X, r.Y + r.Height / 2 - 8 * K, 3 * K, 16 * K), 3 * K)) using (var b = new SolidBrush(Ui.Accent)) g.FillPath(b, p);
-                Ui.DrawGlyph(g, it.Glyph, 16 * K, it.On ? Ui.Fore : Ui.Dim, new RectangleF(14 * K, y, 20 * K, h));
+                var gr = new RectangleF(14 * K, y, 20 * K, h); Color fc = it.On ? Ui.Fore : Ui.Dim;
+                Ui.DrawMark(g, it.Glyph, it.Bt, 16 * K, fc, i == hover || it.On ? Ui.Hover : Ui.Back, gr);
                 TextRenderer.DrawText(g, it.Text, f, new Rectangle((int)(46 * K), y, Width - (int)(54 * K), h), Ui.Fore, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
                 y += h;
             }
@@ -350,22 +361,22 @@ class App : Form, IMMNotificationClient
         var p = Rotation.Next(Config.Profiles(), Audio.DefaultId());
         if (p != null) Pick(p); else Warn(L.T("No hay ninguna salida elegida que esté conectada.", "None of the selected outputs is connected."));
     }
-    void Pick(Profile p) { if (Audio.Set(p.Id)) { Refresh2(false); osd.Pop(p); } else Warn(L.T("No se pudo cambiar a ", "Could not switch to ") + p.Name); }
+    void Pick(Profile p) { if (Audio.Set(p.Endpoint)) { Refresh2(false); osd.Pop(p); } else Warn(L.T("No se pudo cambiar a ", "Could not switch to ") + p.Name); }
     void Refresh2(bool force)
     {
         string id = Audio.DefaultId(); if (!force && id == shown) return; shown = id;
-        var d = Config.Profiles().Find(x => x.Id == id && x.Connected) ?? new Profile { LastName = L.T("Sin salida de audio", "No audio output") };
-        var old = tray.Icon; tray.Icon = Ui.MakeIcon(d.Shown, SystemInformation.SmallIconSize.Width, false); if (old != null) old.Dispose();
-        string tip = L.T("Salida: ", "Output: ") + d.Name; tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
-        if (task != null) { var o2 = task.Icon; task.Icon = Ui.MakeIcon(d.Shown, 48, true); task.Text = d.Name; }
+        var d = Config.Profiles().Find(x => x.Endpoint == id && x.Connected) ?? new Profile { LastName = L.T("Sin salida de audio", "No audio output") };
+        var old = tray.Icon; tray.Icon = Ui.MakeIcon(d.Shown, SystemInformation.SmallIconSize.Width, false, d.Bluetooth); if (old != null) old.Dispose();
+        string tip = L.T("Salida: ", "Output: ") + d.Name + (d.Bluetooth ? " (Bluetooth)" : ""); tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+        if (task != null) { var o2 = task.Icon; task.Icon = Ui.MakeIcon(d.Shown, 48, true, d.Bluetooth); task.Text = d.Name; if (o2 != null) o2.Dispose(); }
     }
     void OpenMenu()
     {
         var l = new List<Item>(); string cur = Audio.DefaultId();
         foreach (var d in Config.Profiles())
         {
-            if (!d.Connected || !d.Enabled && d.Id != cur) continue;
-            var x = d; l.Add(new Item { Text = x.Name, Glyph = Ui.Glyph(x.Shown), On = x.Id == cur, Run = delegate { Pick(x); } });
+            if (!d.Connected || !d.Enabled && d.Endpoint != cur) continue;
+            var x = d; l.Add(new Item { Text = x.Name, Glyph = Ui.Glyph(x.Shown), Bt = x.Bluetooth, On = x.Endpoint == cur, Run = delegate { Pick(x); } });
         }
         l.Add(new Item { Sep = true });
         l.Add(new Item { Text = L.T("Configuración", "Settings"), Glyph = "\uE713", Run = OpenSettings });

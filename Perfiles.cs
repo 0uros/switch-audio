@@ -8,15 +8,21 @@ using Microsoft.Win32;
 
 public enum Kind { Auto = -1, Speakers = 0, Headphones = 1, Headset = 2, Monitor = 3 }
 
-public class Dev { public string Id = "", Name = "", Adapter = ""; public Kind Kind = Kind.Speakers; }
+// Id: el de Windows. Key: estable para Bluetooth ("BT:dirección:tipo"), porque Windows cambia el Id al volver a conectar el audio.
+public class Dev
+{
+    public string Id = "", Name = "", Adapter = "", Key = ""; public Kind Kind = Kind.Speakers;
+    public string Stable { get { return Key != "" ? Key : Id; } }
+}
 
 public class Profile
 {
     public string Id = "", Custom = "", LastName = "";  // Custom vacío = usar el nombre de Windows
     public Kind Kind = Kind.Auto;                       // Auto = deducirlo del ícono de Windows
     public bool Enabled;
-    public string Adapter = ""; public bool Connected; public Kind RealKind = Kind.Speakers; // no se guardan
+    public string Adapter = "", Endpoint = ""; public bool Connected; public Kind RealKind = Kind.Speakers; // no se guardan
     public string Name { get { return Custom != "" ? Custom : LastName; } }
+    public bool Bluetooth { get { return Id.StartsWith("BT:"); } }
     public Kind Shown { get { return Kind == Kind.Auto ? RealKind : Kind; } }
 
     static string Clean(string s) { return (s ?? "").Replace('\t', ' ').Replace('\0', ' ').Trim(); }
@@ -38,23 +44,33 @@ public static class Rotation
         var res = new List<Profile>();
         foreach (var s in saved)
         {
+            var d = active.Find(x => x.Stable == s.Id) ?? active.Find(x => x.Id == s.Id); // por Id: guardado antes de usar la clave estable
+            if (d != null && res.Exists(x => x.Endpoint == d.Id)) d = null;
+            if (d != null) s.Id = d.Stable;
             if (res.Exists(x => x.Id == s.Id)) continue;
-            var d = active.Find(x => x.Id == s.Id);
-            s.Connected = d != null;
-            if (d != null) { s.LastName = d.Name; s.Adapter = d.Adapter; s.RealKind = d.Kind; }
-            res.Add(s);
+            Attach(s, d); res.Add(s);
         }
         foreach (var d in active)
-            if (!res.Exists(x => x.Id == d.Id))
-                res.Add(new Profile { Id = d.Id, LastName = d.Name, Adapter = d.Adapter, RealKind = d.Kind, Connected = true, Enabled = saved.Count == 0 });
+        {
+            if (res.Exists(x => x.Endpoint == d.Id)) continue;
+            // Bluetooth guardado con un Id viejo de Windows: lo adopta por el nombre para no perder su configuración.
+            var old = d.Key == "" ? null : res.Find(x => !x.Connected && x.Id.StartsWith("{") && x.LastName == d.Name);
+            if (old != null) { old.Id = d.Stable; Attach(old, d); continue; }
+            var p = new Profile { Id = d.Stable, Enabled = saved.Count == 0 }; Attach(p, d); res.Add(p);
+        }
         return res;
+    }
+    static void Attach(Profile s, Dev d)
+    {
+        s.Connected = d != null;
+        if (d != null) { s.LastName = d.Name; s.Adapter = d.Adapter; s.RealKind = d.Kind; s.Endpoint = d.Id; }
     }
     // Siguiente salida conectada y habilitada. Si la actual no está en la rotación, va a la primera.
     public static Profile Next(List<Profile> all, string current)
     {
         var list = all.FindAll(x => x.Enabled && x.Connected);
         if (list.Count == 0) return null;
-        return list[(list.FindIndex(x => x.Id == current) + 1) % list.Count];
+        return list[(list.FindIndex(x => x.Endpoint == current) + 1) % list.Count];
     }
 }
 

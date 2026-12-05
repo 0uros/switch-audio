@@ -26,7 +26,10 @@ class FlatBtn : Button
             else if (!IsGlyph) using (var n = new Pen(Ui.Line)) g.DrawPath(n, p);
         }
         Color c = Enabled ? Ui.Fore : Ui.Line;
-        if (IsGlyph) Ui.DrawGlyph(g, Text, 16 * k, c, new RectangleF(0, 0, Width, Height));
+        if (IsGlyph)
+        {
+            Ui.DrawGlyph(g, Text, 16 * k, c, new RectangleF(0, 0, Width, Height));
+        }
         else TextRenderer.DrawText(g, Text, Font, ClientRectangle, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
     }
 }
@@ -154,6 +157,14 @@ class SettingsForm : Form
         if (list.Count == 0) Lbl(NewCard(48), L.T("No hay salidas de audio activas", "There are no active audio outputs"), 16, 8, 500, 32, Ui.Dim);
         y += 12;
 
+        var bts = Bt.Audio();
+        if (bts.Count > 0)
+        {
+            Title("Bluetooth");
+            foreach (var d in bts) BtRow(d);
+            y += 12;
+        }
+
         Title("General");
         Toggle(L.T("Mostrar en la barra de tareas", "Show on the taskbar"), Config.TaskOn, v => setTask(v));
         Toggle(L.T("Iniciar con Windows", "Start with Windows"), Config.AutoOn, v => Config.AutoOn = v);
@@ -174,12 +185,49 @@ class SettingsForm : Form
         s.CheckedChanged += delegate { set(s.Checked); }; c.Controls.Add(s);
     }
 
+    // Bloquear el audio de un dispositivo emparejado: se desconecta y no vuelve a conectarse aunque lo prendas.
+    void BtRow(BtDev d)
+    {
+        var c = NewCard(64);
+        Lbl(c, "", 16, 16, 32, 32, d.Blocked ? Ui.Dim : Ui.Fore, 12f).Font = new Font("Segoe Fluent Icons", 12f);
+        Lbl(c, d.Name, 56, 10, 420, 22, Ui.Fore);
+        var sub = Lbl(c, d.Blocked ? L.T("Audio bloqueado: no se conecta aunque lo prendas", "Audio blocked: it won't connect even if you turn it on")
+                                  : d.Connected ? L.T("Conectado", "Connected") : L.T("Emparejado", "Paired"), 56, 32, 420, 22, Ui.Dim, 9f);
+        string name = L.T("Permitir audio de ", "Allow audio from ") + d.Name;
+        var s = new Switch { Checked = !d.Blocked, AccessibleName = name, Bounds = new Rectangle(S(500), S(16), S(46), S(32)) };
+        tips.SetToolTip(s, L.T("Desactivalo para que se desconecte y no vuelva a conectarse", "Turn it off so it disconnects and doesn't reconnect"));
+        s.CheckedChanged += delegate
+        {
+            bool block = !s.Checked; s.Enabled = false;
+            sub.Text = block ? L.T("Desconectando…", "Disconnecting…") : L.T("Permitiendo… puede tardar unos segundos", "Allowing… this can take a few seconds");
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = Bt.SetBlocked(d.Addr, block);
+                try
+                {
+                    BeginInvoke((Action)delegate
+                    {
+                        changed(); Build();
+                        if (!ok) MessageBox.Show(this, L.T("Windows no permitió cambiar ", "Windows did not allow changing ") + d.Name + ".", "Alternar audio", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    });
+                }
+                catch (InvalidOperationException) { } // la ventana se cerró mientras tanto
+            });
+        };
+        c.Controls.Add(s);
+    }
+
     void Row(int i)
     {
         var p = list[i]; var c = NewCard(64);
         var s = new Switch { Checked = p.Enabled, AccessibleName = L.T("Incluir ", "Include ") + p.Name, Bounds = new Rectangle(S(12), S(16), S(46), S(32)) };
         tips.SetToolTip(s, L.T("Incluir al alternar", "Include when switching")); s.CheckedChanged += delegate { p.Enabled = s.Checked; Commit(false); }; c.Controls.Add(s);
-        Glyph(c, Ui.Glyph(p.Shown), L.T("Cambiar ícono", "Change icon"), 66, 15, delegate { p.Kind = (Kind)(((int)p.Shown + 1) % 4); Commit(true); });
+        if (p.Bluetooth) // siempre la runa: no hay ícono para elegir
+        {
+            var bl = Lbl(c, Ui.BtGlyph, 66, 15, 34, 34, Ui.Fore); bl.Font = new Font("Segoe Fluent Icons", 12f); bl.TextAlign = ContentAlignment.MiddleCenter;
+            tips.SetToolTip(bl, "Bluetooth");
+        }
+        else Glyph(c, Ui.Glyph(p.Shown), L.T("Cambiar ícono", "Change icon"), 66, 15, delegate { p.Kind = (Kind)(((int)p.Shown + 1) % 4); Commit(true); });
 
         var box = new Panel { BackColor = Ui.Hover, Bounds = new Rectangle(S(108), S(8), S(340), S(28)) };
         var t = new TextBox { Text = p.Name, MaxLength = 40, BorderStyle = BorderStyle.None, BackColor = Ui.Hover, ForeColor = Ui.Fore, AccessibleName = L.T("Nombre de la salida", "Output name"), Font = Font, Width = S(324), Left = S(8) };

@@ -37,6 +37,22 @@ Check-That 'Ctrl+Mayus+A vale' ($null -eq [Hotkey]::Problem(6, 0x41))
 Check-That 'AltGr avisa' ([Hotkey]::AltGr(3, 0x51))
 Check-That 'AltGr no con F' (-not [Hotkey]::AltGr(3, 0x7A))
 Check-That 'texto' ([Hotkey]::Text(3, 0x7A) -eq 'Ctrl + Alt + F11')
+# Bluetooth: Windows cambia el Id de la salida al volver a conectar el audio; la configuración se conserva.
+$k = 'BT:001122AABBCC:BTHENUM'
+$old = [Profile]::Load("1`t0`t{viejo}`tParlante`tAltavoz BT"); $hd = [Profile]::Load("1`t-1`thd`t`tPC")
+$sv = New-Object 'System.Collections.Generic.List[Profile]'; $sv.Add($old); $sv.Add($hd)
+$bt = New-Dev '{nuevo}' 'Altavoz BT'; $bt.Key = $k
+$dv = New-Object 'System.Collections.Generic.List[Dev]'; $dv.Add((New-Dev hd PC)); $dv.Add($bt)
+$m3 = [Rotation]::Merge($sv, $dv)
+Check-That 'bt adoptado sin duplicar' ($m3.Count -eq 2)
+Check-That 'bt clave estable' ($m3[0].Id -eq $k -and $m3[0].Endpoint -eq '{nuevo}' -and $m3[0].Connected)
+Check-That 'bt conserva nombre' ($m3[0].Name -eq 'Parlante' -and $m3[0].Bluetooth -and -not $m3[1].Bluetooth)
+Check-That 'bt alterna por endpoint' ([Rotation]::Next($m3, 'hd').Endpoint -eq '{nuevo}')
+$sv2 = New-Object 'System.Collections.Generic.List[Profile]'; $sv2.Add([Profile]::Load($m3[0].Save()))
+$bt.Id = '{otro}'
+$m4 = [Rotation]::Merge($sv2, $dv)
+Check-That 'bt reconectado con otro Id' ($m4[0].Id -eq $k -and $m4[0].Endpoint -eq '{otro}' -and $m4[0].Name -eq 'Parlante' -and $m4.Count -eq 2)
+Check-That 'bt desconectado' (-not [Rotation]::Merge($sv2, (New-Object 'System.Collections.Generic.List[Dev]'))[0].Connected)
 "Ejemplos: " + [Hotkey]::Text(6, 0x26) + " | " + [Hotkey]::Text(6, 0xBB) + " | " + [Hotkey]::Text(0, 0)
 "Fallas: $script:bad"
 if ($script:bad) { exit 1 }

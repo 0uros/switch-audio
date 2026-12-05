@@ -15,10 +15,12 @@ Close the running app before building, or the `.exe` is locked. Tests load the b
 
 - `AlternarAudio.cs`: Core Audio interop and `IPolicyConfig`, `Audio`, `Ui`, `Osd`, `Flyout`, `TaskButton`, `App` (tray icon, hotkey, menu).
 - `Perfiles.cs`: `Dev`, `Profile`, `Rotation`, `Hotkey`, `Config` (preferences in `HKCU\Software\AlternarAudio`), `L.T(es, en)` (translations).
+- `Bluetooth.cs`: `Bt` lists paired audio devices and blocks or allows their audio services (`BluetoothSetServiceState`, no admin rights).
 - `Ajustes.cs`: `SettingsForm` and its controls.
 
 ## Rules
 
+- Bluetooth outputs are saved by `Profile.Id` = `BT:address:bus`, because Windows gives them a new endpoint id when their audio reconnects. Use `Profile.Endpoint` to talk to Windows.
 - Every visible text goes through `L.T("español", "English")`.
 - Device changes arrive through `IMMNotificationClient`; do not poll.
 - Do not add network code or dependencies.
